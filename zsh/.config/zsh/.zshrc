@@ -70,9 +70,10 @@ export PYENV_ROOT="$HOME/.pyenv"
 command -v pyenv >/dev/null && eval "$(pyenv init -)"
 
 # zellij: over ssh, a bare `zellij` starts its session in the nord theme (gray-blue bar) so you can
-# tell you're on another machine. Other invocations (attach, ls, ...) pass through.
+# tell you're on another machine; a machine's .zprofile can set ZELLIJ_SSH_THEME to stand apart.
+# Other invocations (attach, ls, ...) pass through.
 if [[ -n $SSH_CONNECTION ]]; then
-  zellij() { (( $# )) && command zellij "$@" || command zellij options --theme nord; }
+  zellij() { (( $# )) && command zellij "$@" || command zellij options --theme ${ZELLIJ_SSH_THEME:-nord}; }
 fi
 
 # zoxide: `z foo` jumps to the most-used directory matching foo, `zi` picks one with fzf.
