@@ -744,17 +744,29 @@ awake_on() { # span ("8h", "90m"): keep the Mac awake that long from now, replac
   (
     trap '' HUP INT
     trap - EXIT TERM WINCH
-    caffeinate -dimsu -t "$SPAN" &
+    caffeinate -dimsu -t "$SPAN" 2>"$AWAKE_FILE.err" &
     pid=$!
     echo "$pid $until" >"$AWAKE_FILE"
     # only a run that ran its full time exits 0; awake_off kills it and logs that itself
     if wait "$pid"; then
       read -r k _ <"$AWAKE_FILE" 2>/dev/null && [ "$k" = "$pid" ] && rm -f "$AWAKE_FILE"
       emit off "awake time's up after $d; the Mac can sleep again"
+    elif read -r k _ <"$AWAKE_FILE" 2>/dev/null && [ "$k" = "$pid" ]; then
+      # still ours, so nobody killed it: caffeinate itself gave up, e.g. macOS refused the assertion
+      rm -f "$AWAKE_FILE"
+      emit warn "caffeinate stopped early; the Mac can sleep again"
     fi
   ) </dev/null >/dev/null 2>&1 &
-  # wait (briefly) for the subshell to write down caffeinate's pid, so it shows straight away
+  # wait (briefly) for the subshell to write down caffeinate's pid, so it shows straight away, then
+  # a little longer to be sure caffeinate didn't fail on the spot (it does when macOS refuses it)
   for _ in 1 2 3 4 5 6 7 8 9 10; do awake_pid && break; sleep 0.05; done
+  sleep 0.3
+  if ! awake_pid; then
+    AWAKE_ERR="caffeinate didn't stay running"
+    [ -s "$AWAKE_FILE.err" ] && AWAKE_ERR="$AWAKE_ERR: $(head -n 1 "$AWAKE_FILE.err")"
+    emit warn "$AWAKE_ERR" >/dev/null
+    return 1
+  fi
   until_text u "$until"
   AWAKE_SAID="keeping the Mac awake until $u ($d)"
   emit info "$AWAKE_SAID" >/dev/null

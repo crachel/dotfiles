@@ -8,13 +8,19 @@ Each top-level directory is a [GNU Stow](https://www.gnu.org/software/stow/) pac
 ```sh
 git clone https://github.com/crachel/dotfiles.git ~/.dotfiles
 cd ~/.dotfiles
+brew bundle install --no-upgrade  # macOS with Homebrew; skip on Linux
 stow atuin aws bat btop emacs ghostty git gpg tmux yt-dlp zed zellij zsh
 ```
+
+The `Brewfile` covers shared command-line tools. Install GUI apps and machine-specific tools
+separately. On Linux, install the tools you want with your package manager.
 
 Stow only the packages for tools you have. `.stowrc` passes `--no-folding`, so stow links individual
 files and leaves directories like `~/.config/zsh` as real directories other files can live in.
 
 `shell/aliases.sh` isn't a stow package; `.zshrc` sources it straight from `~/.dotfiles`.
+
+To lint the Bash scripts, run `shellcheck shell/aliases.sh shell/couch.sh`.
 
 ## Kept out of the repo
 
