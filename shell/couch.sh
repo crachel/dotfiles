@@ -12,6 +12,8 @@
 #   couch logs [-f]    what changed and when; -f keeps following
 #   couch run          run in the foreground instead, printing events; ctrl-c stops it (launchd runs this)
 #   couch awake [8h]   keep the Mac awake (caffeinate -dimsu) that long, apart from the tunnel; off ends it
+#   couch open [svc]   open a forwarded service in the browser (default: first in SERVICES)
+#   couch web [port]   open a local web view in the browser, apart from the tunnel; off ends it
 #
 # One `ssh -N` holds every forward and is redialed with backoff when it drops. Next to it, each service
 # is checked on the mini directly (curl over a separate ssh), so the answer doesn't depend on the
@@ -48,7 +50,11 @@ LOG="$STATE_DIR/events.log"
 SSH_ERR="$STATE_DIR/ssh.err"
 AWAKE_FILE="$STATE_DIR/awake"
 AWAKE_DEFAULT=${COUCH_AWAKE:-8h} # how long `couch awake` and the live view's a key keep the Mac up
+WEB_FILE="$STATE_DIR/web"
+WEB_ERR="$STATE_DIR/web.err"
+WEB_PORT=${COUCH_WEB_PORT:-3099}
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
+WEB_SCRIPT="${SELF%/*}/couch-web.py"
 
 # Runs on the mini, once per check: "<port> <curl exit code> <seconds>" per service. Any HTTP response
 # counts as up; 404 from a bare / is still a server answering. The curls run side by side, so one hung
@@ -793,6 +799,134 @@ cmd_awake() {
   esac
 }
 
+# ---- local web view ----------------------------------------------------------------------------
+
+web_pid() { # → WEB_PID and WEB_PORT_LIVE of the running couch-web.py; returns 1 if none
+  local pid="" port=""
+  WEB_PID="" WEB_PORT_LIVE=""
+  [ -f "$WEB_FILE" ] && read -r pid port <"$WEB_FILE"
+  [ -n "$pid" ] && [ -n "$port" ] && kill -0 "$pid" 2>/dev/null || return 1
+  case $(ps -ww -o command= -p "$pid" 2>/dev/null) in *couch-web.py*) ;; *) return 1 ;; esac
+  WEB_PID=$pid WEB_PORT_LIVE=$port
+}
+
+web_off() { # stop the local web view; returns 1 if none was running
+  web_pid || return 1
+  rm -f "$WEB_FILE"
+  kill "$WEB_PID" 2>/dev/null
+  return 0
+}
+
+find_python3() { # → PYTHON3 path
+  if PYTHON3=$(command -v python3 2>/dev/null); then return 0; fi
+  local p
+  for p in /opt/homebrew/bin/python3 /usr/bin/python3; do
+    if [ -x "$p" ]; then PYTHON3=$p; return 0; fi
+  done
+  return 1
+}
+
+web_on() { # port: start couch-web.py in the background on 127.0.0.1:port
+  local port=$1 taken py i=0
+  case $port in
+    "" | *[!0-9]*) WEB_MSG="port must be a number (1-65535)"; return 1 ;;
+  esac
+  if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+    WEB_MSG="port must be between 1 and 65535"
+    return 1
+  fi
+  [ -f "$WEB_SCRIPT" ] || { WEB_MSG="missing $WEB_SCRIPT"; return 1; }
+  find_python3 || { WEB_MSG="python3 is needed for couch web"; return 1; }
+  py=$PYTHON3
+  taken=$(lsof -b -w -nP -sTCP:LISTEN -iTCP:"$port" 2>/dev/null | awk 'NR == 2 { print $1 " (pid " $2 ")"; exit }')
+  if [ -n "$taken" ]; then
+    WEB_MSG="local :$port already in use by $taken"
+    return 1
+  fi
+  mkdir -p "$STATE_DIR" || { WEB_MSG="couldn't create $STATE_DIR"; return 1; }
+  (
+    trap '' HUP INT
+    trap - EXIT TERM WINCH
+    COUCH_STATE_DIR="$STATE_DIR" exec "$py" "$WEB_SCRIPT" \
+      --host 127.0.0.1 --port "$port" --state-dir "$STATE_DIR" --couch "$SELF"
+  ) </dev/null >"$WEB_ERR" 2>&1 &
+  while [ "$i" -lt 25 ]; do
+    web_pid && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  WEB_MSG="web view didn't stay running"
+  [ -s "$WEB_ERR" ] && WEB_MSG="$WEB_MSG: $(tail -n 1 "$WEB_ERR")"
+  return 1
+}
+
+cmd_web() {
+  local action="" port="" no_open=0 url
+  while [ $# -gt 0 ]; do
+    case $1 in
+      off | stop) action=off ;;
+      --no-open) no_open=1 ;;
+      *[!0-9]*)
+        echo "usage: couch web [port|--no-open|off]" >&2
+        exit 2
+        ;;
+      *)
+        [ -n "$port" ] && { echo "usage: couch web [port|--no-open|off]" >&2; exit 2; }
+        port=$1
+        ;;
+    esac
+    shift
+  done
+  if [ "$action" = off ]; then
+    if web_off; then echo "stopped the web view"; else echo "web view wasn't running"; fi
+    return 0
+  fi
+  if web_pid; then
+    if [ -z "$port" ] || [ "$port" = "$WEB_PORT_LIVE" ]; then
+      url="http://127.0.0.1:$WEB_PORT_LIVE"
+      echo "web view is already at $url; couch web off stops it"
+      [ "$no_open" = 0 ] && command -v open >/dev/null && open "$url"
+      return 0
+    fi
+    web_off
+  fi
+  port=${port:-$WEB_PORT}
+  web_on "$port" || { echo "couch: $WEB_MSG" >&2; exit 1; }
+  url="http://127.0.0.1:$port"
+  echo "web view at $url; couch web off stops it"
+  [ "$no_open" = 0 ] && command -v open >/dev/null && open "$url"
+  return 0
+}
+
+cmd_open() {
+  local target=${1:-${NAMES[0]:-}} i port="" url pid=""
+  [ -n "$target" ] || { echo "couch: no services configured" >&2; exit 1; }
+  for i in "${!NAMES[@]}"; do
+    if [ "${NAMES[i]}" = "$target" ] || [ "${LPORTS[i]}" = "$target" ]; then
+      port=${LPORTS[i]}
+      break
+    fi
+  done
+  if [ -z "$port" ]; then
+    echo "couch: unknown service '$target' (expected: ${NAMES[*]})" >&2
+    exit 2
+  fi
+  pid=$(running_pid) || pid=""
+  load_tunnel || true
+  if [ -z "$pid" ]; then
+    echo "note: tunnel isn't running (couch start)" >&2
+  elif [ "$T_STATE" != up ]; then
+    echo "note: tunnel is $T_STATE" >&2
+  fi
+  url="http://localhost:$port"
+  if command -v open >/dev/null; then
+    echo "opening $url"
+    open "$url"
+  else
+    echo "$url"
+  fi
+}
+
 # ---- what you see ------------------------------------------------------------------------------
 
 link_row() { # name host note now pid width → ROWS: the tunnel's line or the proxy's, from T_*, and why it's down
@@ -869,6 +1003,11 @@ build_rows() {
     glyph off
     ROWS+=(" $GLYPH $BOLD$name$OFF${DIM}no, the Mac sleeps as usual$OFF")
   fi
+  if web_pid; then
+    pad name web "$NAME_W"
+    glyph up
+    ROWS+=(" $GLYPH $BOLD$name$OFF${DIM}http://127.0.0.1:$WEB_PORT_LIVE$OFF")
+  fi
   [ "${4:-}" = always ] && ROWS+=("")
 
   age=$((now - H_CHECKED))
@@ -886,7 +1025,7 @@ build_rows() {
     fi
     text=""
     if [ "$stale" = 0 ] && [ "${H_SINCE[i]}" -gt 0 ]; then
-      dur d $((now - ${H_SINCE[i]}))
+      dur d $((now - H_SINCE[i]))
       text="for $d"
       pad label "$label" 22
     fi
@@ -1051,11 +1190,9 @@ flash() { # message seconds [color]: a note above the keys for a while
 live_frame() {
   local now today clock pid rows cols k n line msg rule title gap last="" footer out="" verb=stop
   local -a ev shown
-  set -- $(date '+%s %F %T')
-  now=$1 today=$2 clock=$3
+  read -r now today clock <<<"$(date '+%s %F %T')"
   [ -n "$LIVE_SIZE" ] || LIVE_SIZE=$(stty size 2>/dev/null) || LIVE_SIZE=""
-  set -- $LIVE_SIZE
-  rows=${1:-24} cols=${2:-80}
+  read -r rows cols <<<"${LIVE_SIZE:-24 80}"
   pid=$(running_pid) || pid="" verb=start
   load_tunnel
   load_health
@@ -1210,6 +1347,8 @@ usage: couch [command]
   run               run in the foreground instead, printing events; ctrl-c stops it
   awake [time|off]  keep the Mac awake (caffeinate -dimsu) for $AWAKE_DEFAULT, or e.g. 2h or 90m;
                     again starts the time over, off lets it sleep. Separate from the tunnel.
+  open [service]    open a forwarded service in the browser (default: ${NAMES[0]:-none})
+  web [port|off]    open a local web view on 127.0.0.1:$WEB_PORT (--no-open skips browser); off stops it
 
 keys in the live view: r reconnect, c check now, s start or stop, a awake or not, l full log, q quit
 state and log: ${STATE_DIR/#$HOME/$home}
@@ -1230,6 +1369,14 @@ case ${1:-} in
     ;;
   run) cmd_run ;;
   awake | caffeinate) cmd_awake "${2:-}" ;;
+  open)
+    [ $# -le 2 ] || { echo "usage: couch open [service]" >&2; exit 2; }
+    cmd_open "${2:-}"
+    ;;
+  web | ui)
+    shift
+    cmd_web "$@"
+    ;;
   _up) tunnel_up "${2:-}" ;;
   help | -h | --help) usage ;;
   *)
