@@ -6,7 +6,7 @@ fpath=(~/.config/zsh/functions $fpath)
 autoload -Uz compinit
 compinit
 
-PROMPT='%(?.%F{green}√.%F{red}?%?)%f %B%F{white}${SSH_CONNECTION:+%n@%m:}%~%f%b %# '
+PROMPT='%(?.%F{green}√.%F{red}?%?)%f %B%F{white}%~%f%b %# '
 
 autoload -Uz vcs_info
 precmd_vcs_info() { vcs_info }
