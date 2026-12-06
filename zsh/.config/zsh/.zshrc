@@ -6,7 +6,7 @@ fpath=(~/.config/zsh/functions $fpath)
 autoload -Uz compinit
 compinit
 
-PROMPT='%(?.%F{green}√.%F{red}?%?)%f %B%F{white}$USER@%m:%~%f%b %# '
+PROMPT='%(?.%F{green}√.%F{red}?%?)%f %B%F{white}${SSH_CONNECTION:+%n@%m:}%~%f%b %# '
 
 autoload -Uz vcs_info
 precmd_vcs_info() { vcs_info }
@@ -16,8 +16,8 @@ RPROMPT=\$vcs_info_msg_0_
 zstyle ':vcs_info:*' check-for-changes true
 zstyle ':vcs_info:*' unstagedstr '*'
 zstyle ':vcs_info:*' stagedstr '+'
-zstyle ':vcs_info:git:*' formats '%F{white}(%b%u%c)%r%f'
-zstyle ':vcs_info:git:*' actionformats '%F{white}(%b|%a%u%c)%r%f'
+zstyle ':vcs_info:git:*' formats '%F{white}(%b%u%c)%f'
+zstyle ':vcs_info:git:*' actionformats '%F{white}(%b|%a%u%c)%f'
 zstyle ':vcs_info:*' enable git
 
 HISTFILE=~/.config/zsh/.zsh_history
