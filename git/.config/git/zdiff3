@@ -1,0 +1,4 @@
+# Included from config only for repos under /Users/ (the Mac): zdiff3 needs git 2.35+, and the
+# Ubuntu 22.04 host's git 2.34 dies on any merge, rebase or am when it reads it.
+[merge]
+	conflictStyle = zdiff3

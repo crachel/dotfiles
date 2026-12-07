@@ -21,5 +21,6 @@
 	navigate = true
 	line-numbers = true
 	syntax-theme = Nord
-[merge]
-	conflictStyle = zdiff3
+# zdiff3 conflict markers on the Mac only (git 2.34 on the Linux host rejects the value outright)
+[includeIf "gitdir:/Users/"]
+	path = ~/.dotfiles/git/.config/git/zdiff3
