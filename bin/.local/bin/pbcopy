@@ -1,0 +1,22 @@
+#!/bin/sh
+# pbcopy that reaches the Mac you're sitting at when you're SSH'd in.
+#
+# Universal Clipboard needs Bluetooth range, so the real pbcopy on a remote Mac fills only
+# that Mac's pasteboard. Over SSH this sends stdin as an OSC 52 escape sequence instead:
+# the near-end terminal (Ghostty) reads it and sets its own clipboard, and Zellij passes
+# OSC 52 from a pane on to whichever client is attached. Keep Zellij's copy_command unset.
+#
+# Outside SSH, or with no terminal to write to (cron, launchd, background jobs), it runs the
+# real pbcopy.
+
+# Open /dev/tty to test it: [ -w /dev/tty ] is true even for a process with no terminal.
+# /dev/tty, not $SSH_TTY: in a Zellij session started from an earlier login, $SSH_TTY can
+# name a pty that's gone. /dev/tty is this pane.
+if [ -n "${SSH_CONNECTION}${SSH_TTY}" ] && (: >/dev/tty) 2>/dev/null; then
+  printf '\033]52;c;%s\a' "$(base64 | tr -d '\n')" >/dev/tty
+  exit
+fi
+
+[ -x /usr/bin/pbcopy ] && exec /usr/bin/pbcopy "$@"
+echo "pbcopy: no terminal for OSC 52 and no local pbcopy" >&2
+exit 1

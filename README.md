@@ -9,7 +9,7 @@ Each top-level directory is a [GNU Stow](https://www.gnu.org/software/stow/) pac
 git clone https://github.com/crachel/dotfiles.git ~/.dotfiles
 cd ~/.dotfiles
 brew bundle install --no-upgrade  # macOS with Homebrew; skip on Linux
-stow atuin aws bat btop emacs ghostty git gpg tmux yt-dlp zed zellij zsh
+stow atuin aws bat bin btop emacs ghostty git gpg tmux yt-dlp zed zellij zsh
 ```
 
 The `Brewfile` covers shared command-line tools. Install GUI apps and machine-specific tools
@@ -34,3 +34,10 @@ To lint the Bash scripts, run `shellcheck shell/aliases.sh shell/couch.sh`.
   `rclone-conf-pull` (from `shell/aliases.sh`) writes it to `~/.config/rclone/rclone.conf`;
   after editing it, `rclone-conf-push` stores it back.
 - Per-machine zsh startup: `~/.config/zsh/.zprofile` and `~/.config/zsh/.zlogin`.
+
+## Clipboard over SSH
+
+`bin/.local/bin/pbcopy` shadows `/usr/bin/pbcopy`. In an SSH session with a terminal, it sends the
+text to the near-end terminal's clipboard with OSC 52, which works through Zellij when `copy_command`
+is left unset. Everywhere else it runs the real `pbcopy`. Universal Clipboard can't do this, because it
+needs Bluetooth range.
