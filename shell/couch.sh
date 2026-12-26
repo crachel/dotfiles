@@ -58,10 +58,12 @@ WEB_SCRIPT="${SELF%/*}/couch-web.py"
 
 # Runs on the mini, once per check: "<port> <curl exit code> <seconds>" per service. Any HTTP response
 # counts as up; 404 from a bare / is still a server answering. The curls run side by side, so one hung
-# service costs 8s rather than 8s each.
+# service costs 8s rather than 8s each. The api (8000) is asked for /health: its bare / needs a sign-in,
+# so every check logged a 401 there.
 # shellcheck disable=SC2016  # expanded on the mini
 PROBE='for p in "$@"; do
-  (t=$(curl -s -o /dev/null -m 8 -w "%{time_total}" "http://localhost:$p/"); echo "$p $? $t") &
+  case $p in 8000) u=health ;; *) u= ;; esac
+  (t=$(curl -s -o /dev/null -m 8 -w "%{time_total}" "http://localhost:$p/$u"); echo "$p $? $t") &
 done
 wait'
 
